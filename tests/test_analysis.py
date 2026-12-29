@@ -9,7 +9,11 @@ from src.analysis.guitar_voicings import (
     get_power_chord_diagram,
     to_power_chord_name,
 )
-from src.analysis.lyrics_sync import align_chords_to_lyrics, parse_clean_lyrics
+from src.analysis.lyrics_sync import (
+    align_chords_to_lyrics,
+    export_inline_chord_lyrics,
+    parse_clean_lyrics,
+)
 from src.analysis.models import ChordSegment
 from src.analysis.stems_loader import classify_stem_role
 
@@ -136,5 +140,81 @@ def test_power_chords_and_drop_d_diagrams():
     pc_segs = convert_segments_to_power_chords(segs)
     assert [s.chord for s in pc_segs] == ["C5", "Ab5"]
     assert pc_segs[0].end_sec == 4.0
+
+
+def test_export_inline_chord_lyrics_preserves_timestamps_and_replaces_chords():
+    raw_lrc = """AUTOR: Digo Reis
+COMPOSITOR: Digo Reis
+TOM: Cm
+BPM: 87
+
+[00:00.00][D9] [Bb] [G]
+
+[00:29.28][D9]Sinto minha garganta ressecar
+[00:32.72]Minha mãos estão f[Bb]rias, tão fria[G]s
+"""
+    detected = [
+        ChordSegment(5.9, 11.6, 1, 1, "C5", "C", 0.9),
+        ChordSegment(11.6, 14.5, 3, 1, "Ab5", "Ab", 0.9),
+        ChordSegment(28.8, 34.5, 9, 1, "C5", "C", 0.95),
+        ChordSegment(34.5, 37.4, 11, 1, "Ab5", "Ab", 0.92),
+        ChordSegment(37.4, 40.2, 12, 1, "F5", "F", 0.94),
+    ]
+    exported = export_inline_chord_lyrics(raw_lrc, detected, key="Cm", bpm=83.4, total_duration_sec=45.0)
+    assert "AUTOR: Digo Reis" in exported
+    assert "TOM: Cm" in exported
+    assert "BPM: 83" in exported
+    assert "[00:00.00][C5] [Ab5]" in exported
+    assert "[00:29.28][C5]Sinto minha garganta ressecar" in exported
+    assert "[00:32.72]" in exported
+    assert "[Ab5]" in exported
+    assert "[F5]" in exported
+    assert "[D9]" not in exported
+    assert "[Bb]" not in exported
+    assert "[G]" not in exported
+
+
+def test_export_inline_repeats_chord_across_consecutive_lines():
+    raw_lrc = """[02:11.91]Mas você distorce o que eu falo
+[02:19.78]Não estou contra e nem a favor
+[03:00.00]Não há segredo algum
+[03:31.50]Só ouça o que eu digo
+"""
+    detected = [
+        ChordSegment(131.0, 142.8, 1, 1, "G5", "G", 0.9),
+        ChordSegment(142.8, 146.0, 2, 1, "Eb5", "Eb", 0.9),
+        ChordSegment(180.0, 183.0, 3, 1, "Eb5", "Eb", 0.9),
+        ChordSegment(183.0, 186.0, 4, 1, "C5", "C", 0.9),
+        ChordSegment(188.0, 192.0, 5, 1, "G5", "G", 0.9),  # solo bem depois da frase 03:00.00
+        ChordSegment(192.0, 195.0, 6, 1, "Eb5", "Eb", 0.9),
+        ChordSegment(211.0, 215.0, 7, 1, "G5", "G", 0.9),
+    ]
+    exported = export_inline_chord_lyrics(raw_lrc, detected, key="Gm", bpm=76.0, total_duration_sec=220.0)
+    lines = exported.splitlines()
+    assert lines[0].startswith("[02:11.91][G5]")
+    assert lines[1].startswith("[02:19.78][G5]")
+    # Não deve espremer os acordes do solo (>6.5s depois) dentro de "Não há segredo algum"
+    assert lines[2].count("[") == 3  # timestamp + Eb5 + C5
+    assert lines[3].startswith("[03:31.50][G5]")
+
+
+def test_boundary_chord_does_not_bleed_into_next_line():
+    raw_lrc = """[01:05.91]Vou deixar você!
+[01:11.12]Viver sua vida com razão
+"""
+    detected = [
+        ChordSegment(62.39, 66.15, 1, 1, "G5", "G", 0.72),  # termina 0.24s após início da linha 1
+        ChordSegment(66.15, 67.43, 2, 1, "A5", "A", 0.90),
+        ChordSegment(67.43, 68.66, 3, 1, "C5", "C", 1.00),
+        ChordSegment(68.66, 69.92, 4, 1, "F5", "F", 0.93),
+        ChordSegment(71.17, 72.42, 5, 1, "A5", "A", 1.00),
+    ]
+    exported = export_inline_chord_lyrics(raw_lrc, detected, key="Am", bpm=96.0, total_duration_sec=80.0)
+    first_line = exported.splitlines()[0]
+    assert "[G5]" not in first_line
+    assert "[A5]" in first_line and "[C5]" in first_line and "[F5]" in first_line
+
+
+
 
 

@@ -92,10 +92,9 @@ def align_chords_to_lyrics(
     next_time_map = {}
     for pos, idx in enumerate(timed_indices):
         t_start = lyric_lines[idx].time_sec or 0.0
-        if pos + 1 < len(timed_indices):
-            t_end = lyric_lines[timed_indices[pos + 1]].time_sec or total_duration_sec
-        else:
-            t_end = total_duration_sec
+        next_t = lyric_lines[timed_indices[pos + 1]].time_sec or total_duration_sec if pos + 1 < len(timed_indices) else total_duration_sec
+        max_span = 3.0 if len(lyric_lines[idx].text) <= 15 else 5.5
+        t_end = min(next_t, t_start + max_span) if (next_t - t_start) > max_span else next_t
         next_time_map[idx] = (t_start, max(t_start + 0.5, t_end))
 
     for idx, line in enumerate(lyric_lines):
@@ -106,10 +105,12 @@ def align_chords_to_lyrics(
         t_start, t_end = next_time_map[idx]
         span = max(0.5, t_end - t_start)
 
-        line_chords = [
-            c for c in chords
-            if (c.end_sec > t_start + 0.15) and (c.start_sec < t_end - 0.15)
-        ]
+        line_chords = []
+        for c in chords:
+            overlap = min(c.end_sec, t_end) - max(c.start_sec, t_start)
+            dur = max(0.1, c.end_sec - c.start_sec)
+            if overlap >= min(0.45, 0.5 * dur) and overlap > 0.30:
+                line_chords.append(c)
 
         text_len = max(len(line.text), 1)
         chord_chars = [" "] * (text_len + 12)
@@ -137,3 +138,118 @@ def align_chords_to_lyrics(
         )
 
     return aligned
+
+
+def export_inline_chord_lyrics(
+    raw_text: str,
+    chords: List[ChordSegment],
+    key: str,
+    bpm: float,
+    total_duration_sec: float,
+) -> str:
+    """Exporta a letra no formato [mm:ss.xx]texto com cifras detectadas inseridas em [Acorde]."""
+    raw_lines = raw_text.splitlines()
+
+    # Coleta timestamps das linhas que possuem texto cantado
+    timed_line_info = []
+    for line_idx, raw_line in enumerate(raw_lines):
+        stripped = raw_line.strip()
+        ts_match = TIMESTAMP_RE.search(stripped)
+        clean_text = ANY_TAG_RE.sub("", stripped).strip()
+        if ts_match and clean_text:
+            t_sec = _parse_timestamp_sec(ts_match.group(1), ts_match.group(2))
+            timed_line_info.append((line_idx, f"[{ts_match.group(1)}:{ts_match.group(2)}]", t_sec, clean_text))
+
+    # Mapeia intervalo [t_start, t_end) de cada linha cantada
+    # Limita a janela a no máximo 6.5s para evitar espremer solos/instrumentais longos dentro da última frase da estrofe
+    line_windows = {}
+    for pos, (line_idx, ts_tag, t_sec, clean_text) in enumerate(timed_line_info):
+        next_t = timed_line_info[pos + 1][2] if pos + 1 < len(timed_line_info) else total_duration_sec
+        max_span = 3.0 if len(clean_text) <= 15 else 5.5
+        t_end = min(next_t, t_sec + max_span) if (next_t - t_sec) > max_span else next_t
+        line_windows[line_idx] = (ts_tag, t_sec, max(t_sec + 0.5, t_end), clean_text)
+
+    first_lyric_time = timed_line_info[0][2] if timed_line_info else total_duration_sec
+    out_lines: List[str] = []
+
+    for line_idx, raw_line in enumerate(raw_lines):
+        stripped = raw_line.strip()
+        upper = stripped.upper()
+
+        if upper.startswith("TOM:"):
+            out_lines.append(f"TOM: {key}")
+            continue
+        if upper.startswith("BPM:"):
+            out_lines.append(f"BPM: {round(bpm)}")
+            continue
+        if upper.startswith("AUTOR:") or upper.startswith("COMPOSITOR:"):
+            out_lines.append(stripped)
+            continue
+
+        if not stripped:
+            out_lines.append("")
+            continue
+
+        ts_match = TIMESTAMP_RE.search(stripped)
+        clean_text = ANY_TAG_RE.sub("", stripped).strip()
+
+        # Linha apenas instrumental com timestamp (ex: [00:00.00][D9] [Bb] [G])
+        if ts_match and not clean_text:
+            ts_tag = f"[{ts_match.group(1)}:{ts_match.group(2)}]"
+            prev_end = 0.0
+            for prev_idx, _, prev_t, _ in timed_line_info:
+                if prev_idx < line_idx:
+                    prev_end = prev_t
+            next_start = first_lyric_time
+            for next_idx, _, next_t, _ in timed_line_info:
+                if next_idx > line_idx:
+                    next_start = next_t
+                    break
+            inst_chords = [
+                f"[{c.chord}]"
+                for c in chords
+                if c.start_sec >= prev_end - 0.1 and c.start_sec < next_start - 0.2
+            ]
+            if not inst_chords:
+                inst_chords = [f"[{c.chord}]" for c in chords[:3]]
+            out_lines.append(f"{ts_tag}{' '.join(inst_chords)}")
+            continue
+
+        if line_idx in line_windows:
+            ts_tag, t_start, t_end, text = line_windows[line_idx]
+            span = max(0.5, t_end - t_start)
+
+            # Acordes que ocorrem durante esta linha (exige sobreposição real >= 0.45s ou 50% do acorde)
+            line_chords = []
+            for c in chords:
+                overlap = min(c.end_sec, t_end) - max(c.start_sec, t_start)
+                dur = max(0.1, c.end_sec - c.start_sec)
+                if overlap >= min(0.45, 0.5 * dur) and overlap > 0.30:
+                    line_chords.append(c)
+
+            insertions = []  # lista de (char_pos, chord_tag)
+            last_in_line: Optional[str] = None
+            for seg in line_chords:
+                if seg.start_sec <= t_start + 0.25:
+                    if seg.chord != last_in_line:
+                        insertions.append((0, f"[{seg.chord}]"))
+                        last_in_line = seg.chord
+                else:
+                    rel = max(0.05, min(0.95, (seg.start_sec - t_start) / span))
+                    pos = int(round(rel * len(text)))
+                    if seg.chord != last_in_line:
+                        insertions.append((pos, f"[{seg.chord}]"))
+                        last_in_line = seg.chord
+
+            # Insere da direita para a esquerda para não deslocar índices anteriores
+            result_text = text
+            for pos, tag in sorted(insertions, key=lambda x: x[0], reverse=True):
+                result_text = result_text[:pos] + tag + result_text[pos:]
+
+            out_lines.append(f"{ts_tag}{result_text}")
+            continue
+
+        # Linha de texto sem timestamp (preserva sem tags antigas)
+        out_lines.append(clean_text)
+
+    return "\n".join(out_lines) + "\n"

@@ -83,6 +83,48 @@ def _diatonic_chords(key_estimation: Optional[KeyEstimation]) -> Set[str]:
     return allowed
 
 
+def _extract_harmonic_boundaries(
+    harmonic_samples: np.ndarray,
+    sr: int,
+    hop_length: int,
+    duration_sec: float,
+) -> np.ndarray:
+    """Encontra os instantes exatos de mudança harmônica diretamente no áudio."""
+    chroma_raw = librosa.feature.chroma_cqt(y=harmonic_samples, sr=sr, hop_length=hop_length)
+    n_frames = chroma_raw.shape[1]
+    width = min(9, max(3, n_frames if n_frames % 2 == 1 else n_frames - 1))
+    if n_frames >= 5:
+        chroma_sm = librosa.decompose.nn_filter(
+            chroma_raw, aggregate=np.median, metric="cosine", width=width
+        )
+    else:
+        chroma_sm = chroma_raw
+
+    diff = np.linalg.norm(np.diff(chroma_sm, axis=1, prepend=chroma_sm[:, :1]), axis=0)
+    if len(diff) < 35:
+        return np.array([0.0, duration_sec], dtype=np.float32)
+
+    peaks = librosa.util.peak_pick(
+        diff,
+        pre_max=12,
+        post_max=12,
+        pre_avg=20,
+        post_avg=20,
+        delta=0.18,
+        wait=22,
+    )
+    peak_times = librosa.frames_to_time(peaks, sr=sr, hop_length=hop_length)
+
+    boundaries = [0.0]
+    for t in peak_times:
+        tf = float(t)
+        if tf - boundaries[-1] >= 0.50 and duration_sec - tf >= 0.30:
+            boundaries.append(tf)
+    if duration_sec - boundaries[-1] > 0.05:
+        boundaries.append(duration_sec)
+    return np.array(boundaries, dtype=np.float32)
+
+
 def detect_chords(
     harmonic_samples: np.ndarray,
     sr: int,
@@ -92,7 +134,7 @@ def detect_chords(
     bass_stem: Optional[StemAudio] = None,
     key_estimation: Optional[KeyEstimation] = None,
 ) -> List[ChordSegment]:
-    """Detecta progressão de acordes alinhada às batidas, cruzando harmonia, baixo e tonalidade."""
+    """Detecta progressão de acordes alinhada às mudanças harmônicas reais do áudio."""
     hop_length = 512
     chroma = librosa.feature.chroma_cens(y=harmonic_samples, sr=sr, hop_length=hop_length)
     bass_chroma = _detect_bass_pc(bass_stem.samples, sr, hop_length) if bass_stem else None
@@ -103,18 +145,19 @@ def detect_chords(
     if len(beat_times) < 2:
         beat_times = np.arange(0.0, duration_sec, 0.5)
 
-    # Cria janelas de análise a cada `step_beats` batidas
+    boundaries = _extract_harmonic_boundaries(harmonic_samples, sr, hop_length, duration_sec)
+
+    # Cria janelas de análise nos instantes exatos de mudança harmônica
     windows: List[Tuple[float, float, int, int]] = []
-    for idx in range(0, len(beat_times), step_beats):
-        t_start = float(beat_times[idx])
-        if idx + step_beats < len(beat_times):
-            t_end = float(beat_times[idx + step_beats])
-        else:
-            t_end = duration_sec
-        if t_end - t_start < 0.08:
+    for i in range(len(boundaries) - 1):
+        t_start = float(boundaries[i])
+        t_end = float(boundaries[i + 1])
+        if t_end - t_start < 0.15:
             continue
-        bar = (idx // beats_per_bar) + 1
-        beat = (idx % beats_per_bar) + 1
+        beat_idx = int(np.searchsorted(beat_times, t_start, side="right") - 1)
+        beat_idx = max(0, beat_idx)
+        bar = (beat_idx // beats_per_bar) + 1
+        beat = (beat_idx % beats_per_bar) + 1
         windows.append((t_start, t_end, bar, beat))
 
     if not windows:
@@ -141,7 +184,7 @@ def detect_chords(
                 bass_pc = int(np.argmax(seg_bass))
                 for c_idx in range(len(CHORD_NAMES)):
                     if CHORD_ROOTS[c_idx] == bass_pc:
-                        scores[c_idx] += 0.18
+                        scores[c_idx] += 0.12
                     elif bass_pc in CHORD_TONES[c_idx]:
                         scores[c_idx] += 0.06
 
@@ -151,7 +194,7 @@ def detect_chords(
     # Suavização temporal simples (Viterbi com penalidade de troca)
     n_win = len(windows)
     n_chords = len(CHORD_NAMES)
-    switch_penalty = 0.08
+    switch_penalty = 0.11
 
     dp = np.zeros((n_win, n_chords), dtype=np.float32)
     back = np.zeros((n_win, n_chords), dtype=np.int32)

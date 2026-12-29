@@ -26,7 +26,12 @@ from src.analysis.guitar_voicings import (
     build_chord_diagrams_summary,
     convert_segments_to_power_chords,
 )
-from src.analysis.lyrics_sync import AlignedLyricLine, align_chords_to_lyrics, parse_clean_lyrics
+from src.analysis.lyrics_sync import (
+    AlignedLyricLine,
+    align_chords_to_lyrics,
+    export_inline_chord_lyrics,
+    parse_clean_lyrics,
+)
 from src.analysis.models import AnalysisResult, ChordSegment
 from src.analysis.stems_loader import export_full_mix_wav, load_stems
 from src.ui.chord_diagram import ChordDiagramWidget
@@ -176,6 +181,13 @@ class MainWindow(QMainWindow):
         self.btn_analyze.setObjectName("PrimaryBtn")
         self.btn_analyze.clicked.connect(self._start_analysis)
 
+        self.btn_export = QPushButton("Exportar Letra Cifrada")
+        self.btn_export.setEnabled(False)
+        self.btn_export.clicked.connect(self._export_chord_lyrics)
+
+        self.btn_clear = QPushButton("Limpar")
+        self.btn_clear.clicked.connect(lambda: self._clear_analysis_view(clear_inputs=True))
+
         self.lbl_status = QLabel("Pronto para analisar.")
         self.lbl_status.setStyleSheet("color: #a1a1aa;")
 
@@ -183,6 +195,8 @@ class MainWindow(QMainWindow):
         row2.addWidget(self.cmb_tuning)
         row2.addStretch()
         row2.addWidget(self.lbl_status)
+        row2.addWidget(self.btn_clear)
+        row2.addWidget(self.btn_export)
         row2.addWidget(self.btn_analyze)
 
         top_layout.addLayout(row1)
@@ -343,12 +357,48 @@ class MainWindow(QMainWindow):
             if self._result:
                 self._refresh_display()
 
+    def _clear_analysis_view(self, clear_inputs: bool = False) -> None:
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.btn_play.setText("▶ Tocar")
+        self.btn_play.setEnabled(False)
+        self.btn_stop.setEnabled(False)
+        self.btn_export.setEnabled(False)
+        self.slider.setRange(0, 0)
+        self.slider.setValue(0)
+        self.lbl_time.setText("00:00 / 00:00")
+
+        self._result = None
+        self._display_chords.clear()
+        self._row_widgets.clear()
+
+        self.lbl_key["value"].setText("—")
+        self.lbl_bpm["value"].setText("—")
+        self.lbl_meter["value"].setText("—")
+        self.lbl_live_chord["value"].setText("—")
+
+        while self.cifra_layout.count():
+            child = self.cifra_layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+        while self.diag_layout.count():
+            child = self.diag_layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+        if clear_inputs:
+            self.txt_audio.clear()
+            self.txt_lyrics.clear()
+            self.lbl_status.setText("Pronto para analisar.")
+
     def _start_analysis(self) -> None:
         input_path = self.txt_audio.text().strip()
         if not input_path:
             QMessageBox.warning(self, "Atenção", "Selecione uma pasta de stems ou arquivo de áudio.")
             return
 
+        self._clear_analysis_view(clear_inputs=False)
         self.btn_analyze.setEnabled(False)
         self.lbl_status.setText("Analisando áudio localmente (pode levar alguns segundos)...")
         self._worker = AnalysisWorker(input_path)
@@ -368,6 +418,7 @@ class MainWindow(QMainWindow):
         self.player.setSource(QUrl.fromLocalFile(str(Path(mix_wav_path).resolve())))
         self.btn_play.setEnabled(True)
         self.btn_stop.setEnabled(True)
+        self.btn_export.setEnabled(True)
         self._refresh_display()
 
     def _on_analysis_failed(self, err: str) -> None:
@@ -487,3 +538,44 @@ class MainWindow(QMainWindow):
             row.set_active(row is active_row)
         if active_row is not None:
             self.cifra_scroll.ensureWidgetVisible(active_row, 0, 80)
+
+    def _export_chord_lyrics(self) -> None:
+        if not self._result:
+            return
+
+        lyrics_path = self.txt_lyrics.text().strip()
+        if lyrics_path and Path(lyrics_path).is_file():
+            raw_lyrics = Path(lyrics_path).read_text(encoding="utf-8")
+            content = export_inline_chord_lyrics(
+                raw_text=raw_lyrics,
+                chords=self._display_chords,
+                key=self._result.key_estimation.key,
+                bpm=self._result.bpm,
+                total_duration_sec=self._result.duration_sec,
+            )
+            default_name = f"{Path(lyrics_path).stem}_cifrada.txt"
+        else:
+            lines = [
+                f"TOM: {self._result.key_estimation.key}",
+                f"BPM: {round(self._result.bpm)}",
+                "",
+            ]
+            for seg in self._display_chords:
+                m = int(seg.start_sec // 60)
+                s = seg.start_sec % 60
+                lines.append(f"[{m:02d}:{s:05.2f}][{seg.chord}]")
+            content = "\n".join(lines) + "\n"
+            default_name = "letra_cifrada.txt"
+
+        save_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar Letra Cifrada",
+            str(Path("output") / default_name),
+            "Texto (*.txt);;LRC (*.lrc)",
+        )
+        if not save_path:
+            return
+
+        Path(save_path).write_text(content, encoding="utf-8")
+        self.lbl_status.setText(f"Exportado: {Path(save_path).name}")
+        QMessageBox.information(self, "Exportação concluída", f"Letra cifrada salva em:\n{save_path}")
