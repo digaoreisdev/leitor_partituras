@@ -7,6 +7,7 @@ from src.analysis.engine import analyze_audio
 from src.analysis.guitar_voicings import (
     convert_segments_to_power_chords,
     get_power_chord_diagram,
+    get_power_chord_voicing,
     to_power_chord_name,
 )
 from src.analysis.lyrics_sync import (
@@ -130,7 +131,19 @@ def test_power_chords_and_drop_d_diagrams():
     assert get_power_chord_diagram("D5", tuning="drop_d") == "0 0 0 x x x"
     assert get_power_chord_diagram("F5", tuning="drop_d") == "3 3 3 x x x"
     assert get_power_chord_diagram("Ab5", tuning="drop_d") == "6 6 6 x x x"
-    assert get_power_chord_diagram("C5", tuning="drop_d") == "x 3 5 5 x x"
+    assert get_power_chord_diagram("C5", tuning="drop_d") == "x 3 5 x x x"
+
+    v_d5 = get_power_chord_voicing("D5", tuning="drop_d")
+    assert (v_d5.frets, v_d5.fingers) == ("0 0 0 x x x", "0 0 0 x x x")
+
+    v_g5 = get_power_chord_voicing("G5", tuning="drop_d")
+    assert (v_g5.frets, v_g5.fingers) == ("5 5 5 x x x", "1 1 1 x x x")
+
+    v_c5 = get_power_chord_voicing("C5", tuning="drop_d")
+    assert (v_c5.frets, v_c5.fingers) == ("x 3 5 x x x", "x 1 3 x x x")
+
+    v_cs5 = get_power_chord_voicing("C#5", tuning="drop_d")
+    assert (v_cs5.frets, v_cs5.fingers) == ("x 4 6 x x x", "x 1 3 x x x")
 
     segs = [
         ChordSegment(0.0, 2.0, 1, 1, "Cm", "C", 0.9),
@@ -218,3 +231,68 @@ def test_boundary_chord_does_not_bleed_into_next_line():
 
 
 
+
+
+def test_export_chord_sheet_pdf_single_page(tmp_path: Path):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from src.analysis.guitar_voicings import build_chord_voicings_summary
+    from src.analysis.lyrics_sync import AlignedLyricLine
+    from src.ui.pdf_exporter import export_chord_sheet_pdf, render_chord_sheet_preview
+    from src.ui.pdf_preview_dialog import PdfPreviewDialog
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+
+    lines = [
+        AlignedLyricLine(
+            i * 3.0,
+            "G5          D5       E5" if i % 2 == 0 else "C5      A5      D5",
+            f"Linha de exemplo {i + 1} da letra da musica",
+        )
+        for i in range(42)
+    ]
+    voicings = build_chord_voicings_summary(["G5", "D5", "E5", "C5", "A5"], tuning="drop_d")
+    pdf_path = tmp_path / "cifra_teste.pdf"
+
+    export_chord_sheet_pdf(
+        output_path=str(pdf_path),
+        title="Música de Teste",
+        subtitle="Tom: G • BPM: 84 • Power Chords • Drop D",
+        aligned_lines=lines,
+        voicings=voicings,
+    )
+
+    data = pdf_path.read_bytes()
+    assert data.startswith(b"%PDF-")
+    assert len(data) > 2000
+
+    img_auto, used_pt, _, fits_auto = render_chord_sheet_preview(
+        title="Música de Teste",
+        subtitle="Tom: G • BPM: 84 • Power Chords • Drop D",
+        aligned_lines=lines,
+        voicings=voicings,
+    )
+    assert not img_auto.isNull()
+    assert fits_auto is True
+    assert used_pt >= 6.0
+
+    _, _, _, fits_huge = render_chord_sheet_preview(
+        title="Música de Teste",
+        subtitle="Tom: G • BPM: 84 • Power Chords • Drop D",
+        aligned_lines=lines,
+        voicings=voicings,
+        font_pt=18.0,
+        num_cols=1,
+    )
+    assert fits_huge is False
+
+    dlg = PdfPreviewDialog(
+        title="Música de Teste",
+        subtitle="Tom: G • BPM: 84 • Power Chords • Drop D",
+        default_pdf_name="teste.pdf",
+        aligned_lines=lines,
+        voicings=voicings,
+    )
+    assert dlg.spn_font.value() >= 6.0

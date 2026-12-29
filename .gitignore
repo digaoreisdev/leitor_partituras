@@ -10,3 +10,6 @@ __pycache__/
 output/
 tmp/
 musicas/
+build/
+dist/
+*.spec

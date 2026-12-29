@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from src.analysis.engine import analyze_audio
 from src.analysis.guitar_voicings import (
-    build_chord_diagrams_summary,
+    build_chord_voicings_summary,
     convert_segments_to_power_chords,
 )
 from src.analysis.lyrics_sync import (
@@ -35,6 +35,7 @@ from src.analysis.lyrics_sync import (
 from src.analysis.models import AnalysisResult, ChordSegment
 from src.analysis.stems_loader import export_full_mix_wav, load_stems
 from src.ui.chord_diagram import ChordDiagramWidget
+from src.ui.pdf_preview_dialog import PdfPreviewDialog
 
 
 def _fmt_time(sec: float) -> str:
@@ -120,6 +121,7 @@ class MainWindow(QMainWindow):
 
         self._result: Optional[AnalysisResult] = None
         self._display_chords: List[ChordSegment] = []
+        self._aligned_lines: List[AlignedLyricLine] = []
         self._row_widgets: List[LyricRowWidget] = []
         self._worker: Optional[AnalysisWorker] = None
         self._seeking = False
@@ -185,6 +187,10 @@ class MainWindow(QMainWindow):
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self._export_chord_lyrics)
 
+        self.btn_export_pdf = QPushButton("Imprimir / PDF")
+        self.btn_export_pdf.setEnabled(False)
+        self.btn_export_pdf.clicked.connect(self._export_pdf)
+
         self.btn_clear = QPushButton("Limpar")
         self.btn_clear.clicked.connect(lambda: self._clear_analysis_view(clear_inputs=True))
 
@@ -197,6 +203,7 @@ class MainWindow(QMainWindow):
         row2.addWidget(self.lbl_status)
         row2.addWidget(self.btn_clear)
         row2.addWidget(self.btn_export)
+        row2.addWidget(self.btn_export_pdf)
         row2.addWidget(self.btn_analyze)
 
         top_layout.addLayout(row1)
@@ -364,12 +371,14 @@ class MainWindow(QMainWindow):
         self.btn_play.setEnabled(False)
         self.btn_stop.setEnabled(False)
         self.btn_export.setEnabled(False)
+        self.btn_export_pdf.setEnabled(False)
         self.slider.setRange(0, 0)
         self.slider.setValue(0)
         self.lbl_time.setText("00:00 / 00:00")
 
         self._result = None
         self._display_chords.clear()
+        self._aligned_lines.clear()
         self._row_widgets.clear()
 
         self.lbl_key["value"].setText("—")
@@ -419,6 +428,7 @@ class MainWindow(QMainWindow):
         self.btn_play.setEnabled(True)
         self.btn_stop.setEnabled(True)
         self.btn_export.setEnabled(True)
+        self.btn_export_pdf.setEnabled(True)
         self._refresh_display()
 
     def _on_analysis_failed(self, err: str) -> None:
@@ -465,6 +475,7 @@ class MainWindow(QMainWindow):
                 )
                 for seg in self._display_chords
             ]
+        self._aligned_lines = aligned
 
         for item in aligned:
             row_w = LyricRowWidget(item)
@@ -479,9 +490,11 @@ class MainWindow(QMainWindow):
                 child.widget().deleteLater()
 
         if use_power:
-            diagrams = build_chord_diagrams_summary(unique_chords, tuning=tuning)
-            for chord_name, shape in diagrams.items():
-                self.diag_layout.addWidget(ChordDiagramWidget(chord_name, shape))
+            voicings = build_chord_voicings_summary(unique_chords, tuning=tuning)
+            for chord_name, voicing in voicings.items():
+                self.diag_layout.addWidget(
+                    ChordDiagramWidget(chord_name, voicing.frets, voicing.fingers)
+                )
         else:
             info = QLabel("Ative 'Modo Power Chords'\npara ver os diagramas.")
             info.setStyleSheet("color: #a1a1aa;")
@@ -577,5 +590,52 @@ class MainWindow(QMainWindow):
             return
 
         Path(save_path).write_text(content, encoding="utf-8")
+
+    def _export_pdf(self) -> None:
+        if not self._result:
+            return
+
+        lyrics_path = self.txt_lyrics.text().strip()
+        audio_path = self.txt_audio.text().strip()
+        if lyrics_path and Path(lyrics_path).is_file():
+            title = Path(lyrics_path).stem.replace("_", " ").strip()
+            default_name = f"{Path(lyrics_path).stem}_cifra.pdf"
+        elif audio_path:
+            title = Path(audio_path).stem.replace("_", " ").strip()
+            default_name = f"{Path(audio_path).stem}_cifra.pdf"
+        else:
+            title = "Cifra Musical"
+            default_name = "cifra.pdf"
+
+        use_power = self.chk_power_chords.isChecked()
+        tuning = self.cmb_tuning.currentData()
+        tuning_label = "Drop D (D A D G B E)" if tuning == "drop_d" else "Padrão (E A D G B E)"
+        mode_label = "Power Chords" if use_power else "Acordes Completos"
+        subtitle = (
+            f"Tom: {self._result.key_estimation.key}  •  "
+            f"BPM: {round(self._result.bpm)}  •  "
+            f"{mode_label}  •  {tuning_label}"
+        )
+
+        unique_chords: List[str] = []
+        for seg in self._display_chords:
+            if seg.chord not in unique_chords:
+                unique_chords.append(seg.chord)
+
+        voicings = (
+            build_chord_voicings_summary(unique_chords, tuning=tuning)
+            if use_power
+            else {}
+        )
+
+        dlg = PdfPreviewDialog(
+            title=title,
+            subtitle=subtitle,
+            default_pdf_name=default_name,
+            aligned_lines=self._aligned_lines,
+            voicings=voicings,
+            parent=self,
+        )
+        dlg.exec()
         self.lbl_status.setText(f"Exportado: {Path(save_path).name}")
         QMessageBox.information(self, "Exportação concluída", f"Letra cifrada salva em:\n{save_path}")

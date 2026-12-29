@@ -5,7 +5,7 @@ from pathlib import Path
 
 from src.analysis.engine import analyze_audio
 from src.analysis.guitar_voicings import (
-    build_chord_diagrams_summary,
+    build_chord_voicings_summary,
     convert_segments_to_power_chords,
 )
 from src.analysis.lyrics_sync import align_chords_to_lyrics, parse_clean_lyrics
@@ -87,11 +87,11 @@ def main() -> None:
     print(f"Acordes:    {'  '.join(unique_display)}")
 
     if args.power_chords:
-        diagrams = build_chord_diagrams_summary(unique_display, tuning=args.tuning)
+        voicings = build_chord_voicings_summary(unique_display, tuning=args.tuning)
         tuning_label = "D A D G B E" if args.tuning == "drop_d" else "E A D G B E"
         print(f"\n=== FORMAS NO VIOLÃO ({tuning_label}) ===")
-        for chord_name, shape in diagrams.items():
-            print(f"  {chord_name:<6} -> {shape}")
+        for chord_name, voicing in voicings.items():
+            print(f"  {chord_name:<6} -> casas: {voicing.frets:<13} | dedos: {voicing.fingers}")
 
     print("\n=== PROGRESSÃO POR COMPASSO ===")
     for seg in display_chords:
