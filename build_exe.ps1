@@ -14,4 +14,9 @@ Write-Host "Gerando executável LeitorPartituras (--onedir)..." -ForegroundColor
     --hidden-import "scipy.special._cdflib" `
     app.py
 
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Falha no PyInstaller (código $LASTEXITCODE)."
+    exit $LASTEXITCODE
+}
+
 Write-Host "Concluído! Executável em: dist\LeitorPartituras\LeitorPartituras.exe" -ForegroundColor Green

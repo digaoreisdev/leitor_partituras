@@ -276,7 +276,7 @@ def test_export_chord_sheet_pdf_single_page(tmp_path: Path):
     )
     assert not img_auto.isNull()
     assert fits_auto is True
-    assert used_pt >= 6.0
+    assert used_pt >= 4.0
 
     _, _, _, fits_huge = render_chord_sheet_preview(
         title="Música de Teste",
@@ -295,4 +295,4 @@ def test_export_chord_sheet_pdf_single_page(tmp_path: Path):
         aligned_lines=lines,
         voicings=voicings,
     )
-    assert dlg.spn_font.value() >= 6.0
+    assert dlg.spn_font.value() >= 4.0

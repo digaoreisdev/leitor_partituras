@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QMarginsF, Qt
 from PySide6.QtGui import QPageSize, QPainter, QPixmap
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
@@ -65,7 +65,7 @@ class PdfPreviewDialog(QDialog):
         self.btn_font_dec.clicked.connect(lambda: self._step_font(-0.5))
 
         self.spn_font = QDoubleSpinBox()
-        self.spn_font.setRange(5.5, 18.0)
+        self.spn_font.setRange(4.0, 18.0)
         self.spn_font.setSingleStep(0.5)
         self.spn_font.setDecimals(1)
         self.spn_font.setSuffix(" pt")
@@ -119,7 +119,7 @@ class PdfPreviewDialog(QDialog):
 
     def _step_font(self, delta: float) -> None:
         self._auto_font = False
-        self.spn_font.setValue(max(5.5, min(18.0, self.spn_font.value() + delta)))
+        self.spn_font.setValue(max(4.0, min(18.0, self.spn_font.value() + delta)))
 
     def _on_manual_font_changed(self, _val: float) -> None:
         if self._updating_controls:
@@ -155,7 +155,7 @@ class PdfPreviewDialog(QDialog):
             self.lbl_fit.setText(f"✓ Cabe em 1 página ({used_cols} col)")
             self.lbl_fit.setStyleSheet("color: #34d399; font-weight: 600;")
         else:
-            self.lbl_fit.setText("⚠ Ultrapassou 1 página (reduza a fonte ou use 2 colunas)")
+            self.lbl_fit.setText("⚠ Não coube / cortou texto (reduza a fonte ou use 1 coluna)")
             self.lbl_fit.setStyleSheet("color: #f59e0b; font-weight: 600;")
 
         pix = QPixmap.fromImage(img).scaledToWidth(760, Qt.SmoothTransformation)
@@ -187,6 +187,8 @@ class PdfPreviewDialog(QDialog):
     def _on_print(self) -> None:
         printer = QPrinter(QPrinter.HighResolution)
         printer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+        printer.setFullPage(True)
+        printer.setPageMargins(QMarginsF(0, 0, 0, 0))
         dlg = QPrintDialog(printer, self)
         if dlg.exec() != QDialog.Accepted:
             return
@@ -197,8 +199,8 @@ class PdfPreviewDialog(QDialog):
             rect = printer.pageRect(QPrinter.DevicePixel)
             render_chord_sheet_page(
                 painter=painter,
-                page_w=int(rect.width()),
-                page_h=int(rect.height()),
+                device_w=int(rect.width()),
+                device_h=int(rect.height()),
                 title=self._title,
                 subtitle=self._subtitle,
                 aligned_lines=self._aligned_lines,

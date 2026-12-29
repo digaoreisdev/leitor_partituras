@@ -28,6 +28,7 @@ def draw_chord_diagram(
     shape_str: str,
     fingers_str: str = "",
     light_theme: bool = False,
+    pixel_fonts: bool = False,
 ) -> None:
     """Desenha um diagrama vetorial de violão de 6 cordas dentro de `rect`."""
     frets = _parse_shape(shape_str)
@@ -37,6 +38,16 @@ def draw_chord_diagram(
     h = rect.height()
     ox = rect.x()
     oy = rect.y()
+
+    def _scaled_font(family: str, pt_base: float, bold: bool = False) -> QFont:
+        f = QFont(family)
+        f.setBold(bold)
+        if pixel_fonts:
+            px = max(6, int(round(pt_base * (150.0 / 72.0) * scale)))
+            f.setPixelSize(px)
+        else:
+            f.setPointSizeF(max(5.5, pt_base * scale))
+        return f
 
     if light_theme:
         bg_color = None
@@ -68,9 +79,7 @@ def draw_chord_diagram(
 
     # Nome do acorde no topo
     painter.setPen(title_color)
-    title_font = QFont("Segoe UI", 11, QFont.Bold)
-    title_font.setPointSizeF(max(7.0, 11.0 * scale))
-    painter.setFont(title_font)
+    painter.setFont(_scaled_font("Segoe UI", 11.0, bold=True))
     title_h = int(22 * scale)
     painter.drawText(ox, oy + int(4 * scale), w, title_h, Qt.AlignCenter, chord_name)
 
@@ -88,9 +97,7 @@ def draw_chord_diagram(
     fret_dy = grid_h / float(num_frets)
 
     # Marcadores '×' e '○' acima da pestana
-    xo_font = QFont("Segoe UI", 9, QFont.Bold)
-    xo_font.setPointSizeF(max(6.0, 9.0 * scale))
-    painter.setFont(xo_font)
+    painter.setFont(_scaled_font("Segoe UI", 9.0, bold=True))
     xo_box = max(10, int(14 * scale))
     for s_idx, fret in enumerate(frets):
         x = int(grid_left + s_idx * string_dx)
@@ -101,15 +108,13 @@ def draw_chord_diagram(
             painter.setPen(open_color)
             painter.drawText(x - xo_box // 2, grid_top - int(19 * scale), xo_box, xo_box, Qt.AlignCenter, "○")
 
-    # Indicação da casa base se for > 1
+    # Indicação da casa base se for > 1 (afastada da bolinha da 6ª corda)
     if base_fret > 1:
         painter.setPen(muted_color)
-        fret_lbl_font = QFont("Segoe UI", 8, QFont.Bold)
-        fret_lbl_font.setPointSizeF(max(5.5, 8.0 * scale))
-        painter.setFont(fret_lbl_font)
-        lbl_w = max(14, int(20 * scale))
+        painter.setFont(_scaled_font("Segoe UI", 8.0, bold=True))
+        lbl_w = max(14, int(22 * scale))
         painter.drawText(
-            grid_left - lbl_w - int(2 * scale),
+            grid_left - lbl_w - int(7 * scale),
             grid_top + int(2 * scale),
             lbl_w,
             int(18 * scale),
@@ -145,8 +150,7 @@ def draw_chord_diagram(
     )
 
     radius = max(4, int(7 * scale))
-    finger_font = QFont("Segoe UI", 8, QFont.Bold)
-    finger_font.setPointSizeF(max(5.5, 8.0 * scale))
+    finger_font = _scaled_font("Segoe UI", 8.0, bold=True)
 
     if is_single_barre:
         fret = pressed[0][1]
@@ -184,9 +188,7 @@ def draw_chord_diagram(
 
     # Rodapé compacto com as casas por corda
     painter.setPen(footer_color)
-    footer_font = QFont("Consolas", 8)
-    footer_font.setPointSizeF(max(5.5, 8.0 * scale))
-    painter.setFont(footer_font)
+    painter.setFont(_scaled_font("Consolas", 8.0))
     painter.drawText(ox, grid_top + grid_h + int(6 * scale), w, int(16 * scale), Qt.AlignCenter, shape_str)
 
 
