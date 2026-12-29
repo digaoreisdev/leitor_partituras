@@ -296,3 +296,31 @@ def test_export_chord_sheet_pdf_single_page(tmp_path: Path):
         voicings=voicings,
     )
     assert dlg.spn_font.value() >= 4.0
+
+
+def test_zeroed_timestamps_distribute_chords_across_song():
+    raw_txt = """AUTOR: Digo Reis
+TOM:
+BPM:
+
+[00:00.00] Eu já vivi muitos caminhos
+[00:00.00] E me orgulho por onde andei
+
+[00:00.00] Só se vive uma vez
+[00:00.00] E o agora é o que temos
+"""
+    clean = parse_clean_lyrics(raw_txt)
+    chords = [
+        ChordSegment(0.0, 40.0, 1, 1, "C#5", "C#", 0.9),
+        ChordSegment(40.0, 80.0, 10, 1, "B5", "B", 0.9),
+        ChordSegment(80.0, 120.0, 20, 1, "A5", "A", 0.9),
+    ]
+    aligned = align_chords_to_lyrics(clean, chords, total_duration_sec=120.0)
+    joined = "\n".join(a.chords_line for a in aligned)
+    assert "C#5" in joined
+    assert "B5" in joined
+    assert "A5" in joined
+
+    exported = export_inline_chord_lyrics(raw_txt, chords, key="F#", bpm=74.0, total_duration_sec=120.0)
+    assert "[B5]" in exported
+    assert "[A5]" in exported
